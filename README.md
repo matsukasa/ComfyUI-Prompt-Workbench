@@ -2,6 +2,14 @@
 
 [日本語](README.md) | [English](README_EN.md)
 
+[![Tests](https://github.com/matsukasa/ComfyUI-Prompt-Workbench/actions/workflows/test.yml/badge.svg)](https://github.com/matsukasa/ComfyUI-Prompt-Workbench/actions/workflows/test.yml)
+[![Publish to Comfy Registry](https://github.com/matsukasa/ComfyUI-Prompt-Workbench/actions/workflows/publish.yml/badge.svg)](https://github.com/matsukasa/ComfyUI-Prompt-Workbench/actions/workflows/publish.yml)
+[![Version](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmatsukasa%2FComfyUI-Prompt-Workbench%2Fmain%2Fpyproject.toml&query=%24.project.version&label=version)](https://registry.comfy.org/nodes/prompt-workbench)
+[![ComfyUI Registry](https://img.shields.io/badge/ComfyUI-Registry-6a5acd)](https://registry.comfy.org/nodes/prompt-workbench)
+[![License: MIT](https://img.shields.io/github/license/matsukasa/ComfyUI-Prompt-Workbench)](LICENSE)
+[![Python](https://img.shields.io/badge/python-%3E%3D3.9-blue)](pyproject.toml)
+[![Stars](https://img.shields.io/github/stars/matsukasa/ComfyUI-Prompt-Workbench)](https://github.com/matsukasa/ComfyUI-Prompt-Workbench/stargazers)
+
 ComfyUIでプロンプトをタグ単位に分解し、並べ替え、無効化、重み調整、翻訳、検索をまとめて行うカスタムノードです。
 
 実行時の正本はComfyUI標準の複数行 `STRING` ウィジェットに残し、その上に編集しやすいタグUIを重ねます。UIが使えない環境でも、保存済みの `STRING` はそのまま出力できます。

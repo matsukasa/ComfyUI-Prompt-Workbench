@@ -2,6 +2,14 @@
 
 [日本語](README.md) | [English](README_EN.md)
 
+[![Tests](https://github.com/matsukasa/ComfyUI-Prompt-Workbench/actions/workflows/test.yml/badge.svg)](https://github.com/matsukasa/ComfyUI-Prompt-Workbench/actions/workflows/test.yml)
+[![Publish to Comfy Registry](https://github.com/matsukasa/ComfyUI-Prompt-Workbench/actions/workflows/publish.yml/badge.svg)](https://github.com/matsukasa/ComfyUI-Prompt-Workbench/actions/workflows/publish.yml)
+[![Version](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmatsukasa%2FComfyUI-Prompt-Workbench%2Fmain%2Fpyproject.toml&query=%24.project.version&label=version)](https://registry.comfy.org/nodes/prompt-workbench)
+[![ComfyUI Registry](https://img.shields.io/badge/ComfyUI-Registry-6a5acd)](https://registry.comfy.org/nodes/prompt-workbench)
+[![License: MIT](https://img.shields.io/github/license/matsukasa/ComfyUI-Prompt-Workbench)](LICENSE)
+[![Python](https://img.shields.io/badge/python-%3E%3D3.9-blue)](pyproject.toml)
+[![Stars](https://img.shields.io/github/stars/matsukasa/ComfyUI-Prompt-Workbench)](https://github.com/matsukasa/ComfyUI-Prompt-Workbench/stargazers)
+
 A ComfyUI custom node for editing prompts as individual tags. It helps you reorder, disable, weight, translate, search, and manage prompt tags while still outputting a normal ComfyUI `STRING`.
 
 The runtime source of truth remains the standard multiline `STRING` widget. Prompt Workbench adds a tag editing interface on top of it, so saved workflows can still output the stored `STRING` when the browser UI is unavailable.
