@@ -9,6 +9,7 @@
 [![License: MIT](https://img.shields.io/github/license/matsukasa/ComfyUI-Prompt-Workbench)](LICENSE)
 [![Python](https://img.shields.io/badge/python-%3E%3D3.9-blue)](pyproject.toml)
 [![Stars](https://img.shields.io/github/stars/matsukasa/ComfyUI-Prompt-Workbench)](https://github.com/matsukasa/ComfyUI-Prompt-Workbench/stargazers)
+[![Bluesky Followers](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fpublic.api.bsky.app%2Fxrpc%2Fapp.bsky.actor.getProfile%3Factor%3Dmatsukasa0608.bsky.social&query=%24.followersCount&label=Bluesky%20Followers&logo=bluesky)](https://bsky.app/profile/matsukasa0608.bsky.social)
 
 A ComfyUI custom node for editing prompts as individual tags. It helps you reorder, disable, weight, translate, search, and manage prompt tags while still outputting a normal ComfyUI `STRING`.
 
