@@ -19,6 +19,7 @@ user_data/
 !/tests/category_colors.test.js
 !/tests/category_colors_harness.html
 !/tests/library_sort.test.js
+!/tests/library_additions.test.js
 !/tests/marquee_pointer.test.js
 !/tests/marquee_styles.test.js
 !/tests/multilingual_translation.test.js

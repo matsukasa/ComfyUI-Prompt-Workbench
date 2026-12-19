@@ -1,5 +1,12 @@
 {
   "messages": {
+    "タグに追加": "Add to tags",
+    "タグセットに追加": "Add to tag sets",
+    "タグセット名": "Tag set name",
+    "タグセットの登録数が上限に達しました": "The tag set limit has been reached",
+    "「未設定」に追加しました": "Added to ‘Unassigned’",
+    "登録済みです": "Already registered",
+    "追加できませんでした。入力内容とブラウザの保存容量を確認してください": "Could not save. Check the input and available browser storage.",
     "並び替え": "Sort order",
     "デフォルト": "Default",
     "よく使う順": "Most used",

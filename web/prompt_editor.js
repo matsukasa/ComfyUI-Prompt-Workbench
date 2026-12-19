@@ -31,6 +31,7 @@ import {
 import { fetchSharedFavorites, saveSharedFavorites, sharedFavoritesStore } from "./favorites.js";
 export { fetchSharedFavorites, saveSharedFavorites };
 import { translateTags } from "./translation.js";
+import { additionKey, mergeAdditions, saveAddition } from "./library_additions.js";
 import { applyCategoryColor, categoryColorId, categoryBaseColor, majorCategory,
   sanitizeCategoryColors, validCategoryColor, tagCategoryIndex, categoryPromptKey } from "./category_colors.js";
 import {
@@ -54,6 +55,7 @@ import {
 } from "./tag_library.js";
 import {
   buildTagSetLibrary,
+  MAX_TAG_SETS,
   filterTagSets,
   normalizeTagSetIds,
   resolveTagSetCategoryPath,
@@ -579,11 +581,17 @@ export function containNodeContextMenu(root) {
     if (event.button === 2) event.stopPropagation();
   });
   root?.addEventListener?.("contextmenu", (event) => {
-    const editingTarget = event.target?.closest?.("input, textarea, [contenteditable='true']");
-    if (editingTarget) return;
     event.preventDefault();
     event.stopPropagation();
   }, { capture: true });
+}
+
+function createContextMenu(className = "paio-context-menu") {
+  const menu = element("div", { className });
+  menu.setAttribute("role", "menu");
+  // Menus are mounted on document.body, outside the editor's capture listener.
+  containNodeContextMenu(menu);
+  return menu;
 }
 
 export function resolveExampleCategoryPath(library, requested = {}) {
@@ -737,6 +745,22 @@ function updateTagSetFavoriteFlag(catalog, id, favorite) {
   return changed;
 }
 
+export function libraryAdditionCandidate(currentTags, index, library) {
+  const clicked = currentTags[index];
+  if (!clicked?.value.trim()) return null;
+  const selected = clicked.selected ? currentTags.filter((item) => item.selected) : [clicked];
+  const tags = selected.map((item) => item.value.trim()).filter(Boolean);
+  if (tags.length > 1) {
+    const key = additionKey("set", tags);
+    if (!library.sets || library.sets.some((item) => additionKey("set", item.tags) === key)) return null;
+    return { kind: "set", tags };
+  }
+  const value = promptBody(tags[0]);
+  const key = additionKey("tag", [value]);
+  if (!value || !library.tags || library.tags.some((item) => additionKey("tag", [item.prompt]) === key)) return null;
+  return { kind: "tag", tags: [value] };
+}
+
 export class PromptEditor {
   constructor(node, widgets, api) {
     this.node = node;
@@ -756,6 +780,7 @@ export class PromptEditor {
     this.promptDirty = false;
     this.trailingSeparator = false;
     this.contextMenu = null;
+    this.visibleLibrary = {};
     this.modelRegistry = { loras: null, embeddings: null };
     this.syncing = false;
     this.lastWidgetValue = "";
@@ -1021,6 +1046,7 @@ export class PromptEditor {
 
   rebuildControls() {
     this.closeContextMenu();
+    this.visibleLibrary = {};
     this.dataGeneration += 1;
     this.exampleData = null;
     this.exampleLoadPromise = null;
@@ -2584,14 +2610,14 @@ export class PromptEditor {
       }
     };
     this.refreshTagSetsPanel = () => {
-      if (this.tagSetData) library = buildTagSetLibrary(this.tagSetData);
+      if (this.tagSetData) {
+        library = buildTagSetLibrary(mergeAdditions(this.tagSetData, "set", this.settings.tagSetFile));
+        this.visibleLibrary.sets = library.sets;
+      }
       redraw();
     };
     this.loadTagSetData()
-      .then((body) => {
-        library = buildTagSetLibrary(body);
-        redraw();
-      })
+      .then(this.refreshTagSetsPanel)
       .catch(() => {
         library = { categories: [], sets: [], warnings: [t("タグセットを読み込めませんでした")] };
         redraw();
@@ -2875,7 +2901,9 @@ export class PromptEditor {
       }
     };
     const populate = () => {
-      library = buildTagLibrary(this.exampleData || { categories: [] }, this.settings.libraryEdits);
+      const source = mergeAdditions(this.exampleData || { categories: [] }, "tag", this.settings.libraryFile);
+      library = buildTagLibrary(source, this.settings.libraryEdits);
+      this.visibleLibrary.tags = library.tags;
       this.colorTagIndex = tagCategoryIndex(library);
       this.renderTags();
       redraw();
@@ -3333,6 +3361,25 @@ export class PromptEditor {
     editor.select();
   }
 
+  addToLibrary({ kind, tags }) {
+    const isSet = kind === "set";
+    if (isSet && this.visibleLibrary.sets.length >= MAX_TAG_SETS) {
+      this.setStatus(t("タグセットの登録数が上限に達しました"), true);
+      return;
+    }
+    const name = isSet ? window.prompt(t("タグセット名"), promptBody(tags[0]))?.trim() : "";
+    if (isSet && !name) return;
+    const file = isSet ? this.settings.tagSetFile : this.settings.libraryFile;
+    try {
+      const added = saveAddition(kind, file, tags, name);
+      if (isSet) this.refreshTagSetsPanel();
+      else this.refreshExamplesPanel();
+      this.setStatus(added ? t("「未設定」に追加しました") : t("登録済みです"));
+    } catch {
+      this.setStatus(t("追加できませんでした。入力内容とブラウザの保存容量を確認してください"), true);
+    }
+  }
+
   showContextMenu(event, tag, index) {
     if (this.promptDirty) {
       this.applyPromptText();
@@ -3340,8 +3387,7 @@ export class PromptEditor {
       if (!tag) return;
     }
     this.closeContextMenu();
-    const menu = element("div", { className: "paio-context-menu" });
-    menu.setAttribute("role", "menu");
+    const menu = createContextMenu();
     const action = (label, handler, className = "") => {
       const control = button(label, () => {
         this.closeContextMenu();
@@ -3409,9 +3455,12 @@ export class PromptEditor {
         weightInput.select();
       }
     });
-    menu.append(
+    const candidate = libraryAdditionCandidate(this.currentTags, index, this.visibleLibrary);
+    appendPresentChildren(menu,
       title,
       weightPanel,
+      candidate ? action(candidate.kind === "set" ? t("タグセットに追加") : t("タグに追加"),
+        () => this.addToLibrary(candidate)) : null,
       action(t(this.isFavoriteValue(tag.value) ? "お気に入りから削除" : "お気に入りに追加"), () => {
         const current = this.currentTags[index]?.value || tag.value;
         this.setFavoriteValue(current, !this.isFavoriteValue(current));
@@ -3450,8 +3499,7 @@ export class PromptEditor {
   showFavoriteContextMenu(event, value) {
     this.closeContextMenu();
     const favorite = this.isFavoriteValue(value);
-    const menu = element("div", { className: "paio-context-menu paio-favorite-context-menu" });
-    menu.setAttribute("role", "menu");
+    const menu = createContextMenu("paio-context-menu paio-favorite-context-menu");
     const title = element("strong", { className: "paio-context-title", text: value || t("空タグ") });
     const action = button(t(favorite ? "お気に入りから削除" : "お気に入りに追加"), () => {
       this.closeContextMenu();
@@ -3479,8 +3527,7 @@ export class PromptEditor {
   showTagSetFavoriteContextMenu(event, item) {
     this.closeContextMenu();
     const favorite = this.isFavoriteTagSet(item?.id);
-    const menu = element("div", { className: "paio-context-menu paio-favorite-context-menu" });
-    menu.setAttribute("role", "menu");
+    const menu = createContextMenu("paio-context-menu paio-favorite-context-menu");
     const title = element("strong", { className: "paio-context-title", text: item?.nameJa || item?.name || t("タグセット") });
     const action = button(t(favorite ? "お気に入りから削除" : "お気に入りに追加"), () => {
       this.closeContextMenu();
