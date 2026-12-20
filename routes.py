@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unicodedata
+import uuid
 from collections import OrderedDict, defaultdict, deque
 from pathlib import Path
 from urllib.parse import urlparse
@@ -29,6 +30,7 @@ _REMOTE_SEMAPHORE = asyncio.Semaphore(3)
 _ROUTES_REGISTERED = False
 _FAVORITES_LOCK = threading.RLock()
 _DEFAULT_SETTINGS_LOCK = threading.RLock()
+_LIBRARY_LOCK = threading.Lock()
 SUPPORTED_PROVIDERS = {"local", "offline", "libretranslate", "deepl", "openai"}
 MYMEMORY_URL = "https://api.mymemory.translated.net/get"
 _DICTIONARY_CACHE_SIGNATURE = None
@@ -127,7 +129,7 @@ def _load_dictionary(requested_name="", storage_directory=None):
         dictionary = {"ja": {}, "en": {}}
         for path in paths[:1]:
             try:
-                data = json.loads(path.read_text(encoding="utf-8"))
+                data = json.loads(path.read_text(encoding="utf-8-sig"))
             except (OSError, json.JSONDecodeError):
                 continue
             for prompt, translation, aliases in _iter_catalog_translations(data):
@@ -522,7 +524,7 @@ def normalize_tag_sets_catalog(data):
 def load_tag_sets_catalog(data_directory=None):
     path = default_tag_sets_path(data_directory)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         catalog = normalize_tag_sets_catalog(DEFAULT_TAG_SETS_CATALOG)
         catalog["warnings"].append("Tag set file not found; using built-in defaults")
@@ -564,7 +566,7 @@ def tag_sets_path_status(requested_name="", data_directory=None, storage_directo
 def load_selected_tag_sets_catalog(data_directory=None, requested_name="", storage_directory=None):
     path = tag_sets_path(data_directory, requested_name, storage_directory)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         catalog = normalize_tag_sets_catalog(DEFAULT_TAG_SETS_CATALOG)
         catalog["warnings"].append("Tag set file not found; using built-in defaults")
@@ -605,7 +607,7 @@ def catalog_path_status(requested_name="", data_directory=None, storage_director
 
 def load_examples_catalog(data_directory=None, requested_name="", storage_directory=None):
     path = examples_path(data_directory, requested_name, storage_directory)
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
     if not isinstance(data, dict):
         raise ValueError("Prompt examples root must be an object")
     return data
@@ -912,6 +914,151 @@ def validate_user_tag_sets(data):
     return data
 
 
+def _library_file(kind, file, data_directory, storage_directory):
+    # Unlike reads, writes must never fall back when a named file is missing.
+    if not file or (kind == "tag" and is_default_catalog_name(file)):
+        target = default_examples_path(data_directory) if kind == "tag" else default_tag_sets_path(data_directory)
+    else:
+        directory = catalog_storage_directory if kind == "tag" else tag_set_storage_directory
+        target = directory(storage_directory) / (normalize_catalog_name(file) + ".json")
+    if target.is_symlink() or target.resolve().parent != target.parent.resolve():
+        raise ValueError("Invalid library file")
+    if not target.is_file():
+        raise FileNotFoundError(target.name)
+    return target
+
+
+def _addition_key(value):
+    return re.sub(r"[\s_]+", " ", value.strip().lower())
+
+
+_EXPLICIT_WEIGHT = re.compile(r"([\[(])(.+):\s*(-?[0-9]+(?:\.[0-9]+)?)\s*([\])])", re.S)
+
+
+def _single_tag_body(value):
+    value = value.strip()
+    while len(value) > 1 and value[0] + value[-1] in ("()", "[]"):
+        depth = 0
+        for char in re.sub(r"\\.", "", value[:-1]):
+            if char == value[0]:
+                depth += 1
+            elif char == value[-1]:
+                depth -= 1
+                if not depth:
+                    return value
+        if depth != 1:
+            break
+        match = _EXPLICIT_WEIGHT.fullmatch(value)
+        value = (match[2] if match else value[1:-1]).strip()
+    return value
+
+
+def _set_key(tags):
+    result = []
+    for tag in tags:
+        match = _EXPLICIT_WEIGHT.fullmatch(tag.strip())
+        if match and match[1] + match[4] in ("()", "[]"):
+            result.append((_addition_key(match[2]), float(match[3])))
+        else:
+            result.append((_addition_key(tag), 1))
+    return result
+
+
+def _insert_library_item(data, kind, tags, name, item_id):
+    flat = data.get("schema") == "prompt-workbench/tag-catalog"
+    field = "tags" if kind == "tag" else "sets"
+    if flat:
+        categories, items = data["categories"], data["tags"]
+    else:
+        majors = data["major_categories"]
+        mediums = [medium for major in majors for medium in major["medium_categories"]]
+        smalls = [small for medium in mediums for small in medium["small_categories"]]
+        categories = majors + mediums + smalls
+        items = [item for small in smalls for item in small[field]]
+    if kind == "tag":
+        tags[0] = _single_tag_body(tags[0])
+        if not tags[0]:
+            raise ValueError("Expected a non-empty tag")
+        key = _addition_key(tags[0])
+        if any(_addition_key(_single_tag_body(item["prompt" if flat else "name"])) == key for item in items):
+            return False
+    else:
+        key = _set_key(tags)
+        if any(_set_key(item["tags"]) == key for item in items):
+            return False
+    ids = {item.get("id") for item in categories + items}
+    if item_id in ids:
+        raise ValueError("Duplicate library item id")
+
+    stats = data.get("stats")
+    def increment(key):
+        if isinstance(stats, dict) and type(stats.get(key)) is int:
+            stats[key] += 1
+
+    parent, parent_id = data, ""
+    for level, children in zip(("large", "medium", "small"), ("major_categories", "medium_categories", "small_categories")):
+        if flat:
+            siblings = categories
+            category = next((c for c in siblings if c.get("level") == level
+                             and c.get("parentId", "") == parent_id and c.get("ja") == "未設定"), None)
+        else:
+            siblings = parent.setdefault(children, [])
+            category = next((c for c in siblings if c.get("label_ja") == "未設定"), None)
+        if category is None:
+            base = "local-unset-" + (level if flat else children)
+            category_id = base
+            suffix = 2
+            while category_id in ids:
+                category_id = f"{base}-{suffix}"
+                suffix += 1
+            category = ({"id": category_id, "parentId": parent_id, "level": level, "ja": "未設定", "en": "Unset"}
+                        if flat else {"id": category_id, "label_ja": "未設定"})
+            siblings.append(category)
+            increment(children)
+        parent, parent_id = category, category.get("id", "")
+
+    if flat:
+        items.append({"id": item_id, "categoryId": parent_id, "prompt": tags[0]})
+    elif kind == "tag":
+        parent.setdefault("tags", []).append({"id": item_id, "name": tags[0], "translation_ja": ""})
+    else:
+        parent.setdefault("sets", []).append({"id": item_id, "name": name, "tags": tags})
+    increment(field)
+    return True
+
+
+def append_library_item(kind, file, tags, name="", data_directory=None, storage_directory=None, item_id=None):
+    if kind not in ("tag", "set") or not isinstance(file, str) or not isinstance(name, str):
+        raise ValueError("Invalid library selection")
+    if item_id is not None and (not isinstance(item_id, str) or not re.fullmatch(r"local-[0-9a-f]{32}", item_id)):
+        raise ValueError("Invalid library item id")
+    if not isinstance(tags, list) or not 1 <= len(tags) <= MAX_TAG_SET_TAGS or any(
+        not isinstance(tag, str) or not 1 <= len(tag.strip()) <= 10000 for tag in tags
+    ):
+        raise ValueError("Invalid tag list")
+    if kind == "tag" and len(tags) != 1:
+        raise ValueError("Expected a single tag")
+    if kind == "set" and not 1 <= len(name.strip()) <= 200:
+        raise ValueError("Invalid tag set name")
+    with _LIBRARY_LOCK:
+        target = _library_file(kind, file, data_directory, storage_directory)
+        original = target.read_bytes()
+        data = json.loads(original.decode("utf-8-sig"))
+        validate = validate_user_catalog if kind == "tag" else _validate_tag_set_structure
+        validate(data)
+        if not _insert_library_item(data, kind, [tag.strip() for tag in tags], name.strip(),
+                                    item_id or "local-" + uuid.uuid4().hex):
+            return False
+        validate(data)
+        encoding = "utf-8-sig" if original.startswith(b"\xef\xbb\xbf") else "utf-8"
+        newline = "\r\n" if b"\r\n" in original else "\n"
+        text = json.dumps(data, ensure_ascii=False, indent=2)
+        if original.endswith(b"\n"):
+            text += "\n"
+        _replace_library_file(target, text, encoding, newline, original)
+        return True
+
+
 def save_user_catalog(name, data, storage_directory=None):
     catalog = validate_user_catalog(data)
     target = user_catalog_path(name, storage_directory)
@@ -956,27 +1103,8 @@ def overwrite_user_catalog(name, data, storage_directory=None):
     if not target.is_file():
         raise FileNotFoundError(target.name)
     serialized = json.dumps(catalog, ensure_ascii=False, indent=2) + "\n"
-    temporary_path = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            "w",
-            encoding="utf-8",
-            newline="\n",
-            dir=target.parent,
-            prefix=f".{target.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as output:
-            temporary_path = Path(output.name)
-            output.write(serialized)
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary_path, target)
-        temporary_path = None
-    finally:
-        if temporary_path is not None and temporary_path.exists():
-            temporary_path.unlink()
-    return target
+    with _LIBRARY_LOCK:
+        return _replace_library_file(target, serialized)
 
 
 def overwrite_user_tag_sets(name, data, storage_directory=None):
@@ -985,12 +1113,17 @@ def overwrite_user_tag_sets(name, data, storage_directory=None):
     if not target.is_file():
         raise FileNotFoundError(target.name)
     serialized = json.dumps(tag_sets, ensure_ascii=False, indent=2) + "\n"
+    with _LIBRARY_LOCK:
+        return _replace_library_file(target, serialized)
+
+
+def _replace_library_file(target, serialized, encoding="utf-8", newline="\n", original=None):
     temporary_path = None
     try:
         with tempfile.NamedTemporaryFile(
             "w",
-            encoding="utf-8",
-            newline="\n",
+            encoding=encoding,
+            newline=newline,
             dir=target.parent,
             prefix=f".{target.name}.",
             suffix=".tmp",
@@ -1000,6 +1133,8 @@ def overwrite_user_tag_sets(name, data, storage_directory=None):
             output.write(serialized)
             output.flush()
             os.fsync(output.fileno())
+        if original is not None and (target.is_symlink() or target.read_bytes() != original):
+            raise FileExistsError("The library changed during the update")
         os.replace(temporary_path, target)
         temporary_path = None
     finally:
@@ -1312,6 +1447,28 @@ def register_routes():
     from server import PromptServer
 
     routes = PromptServer.instance.routes
+
+    @routes.post("/prompt_workbench/library/add")
+    async def post_library_item(request):
+        if request.content_length and request.content_length > MAX_CATALOG_BYTES:
+            return web.json_response({"error": "Library request is too large"}, status=413)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError("Invalid library request")
+            added = await asyncio.to_thread(
+                append_library_item, body.get("kind"), body.get("file"), body.get("tags"),
+                body.get("name", ""), item_id=body.get("id"),
+            )
+            return web.json_response({"added": added})
+        except FileNotFoundError:
+            return web.json_response({"error": "The selected library file is missing"}, status=404)
+        except FileExistsError:
+            return web.json_response({"error": "The library changed during the update"}, status=409)
+        except (ValueError, TypeError):
+            return web.json_response({"error": "Invalid library data or addition"}, status=400)
+        except OSError:
+            return web.json_response({"error": "Could not save the selected library file"}, status=500)
 
     @routes.get("/prompt_workbench/examples")
     async def get_examples(request):

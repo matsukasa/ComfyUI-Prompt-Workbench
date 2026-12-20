@@ -17,7 +17,7 @@ A ComfyUI custom node for editing prompts as individual tags. It helps you reord
 
 The runtime source of truth remains the standard multiline `STRING` widget. Prompt Workbench adds a tag editing interface on top of it, so saved workflows can still output the stored `STRING` when the browser UI is unavailable.
 
-The shortest workflow is to reflect the `STRING` input in the tags, edit the tags, and connect the updated `prompt` to the next node.
+Enter a prompt in the main text area, choose `Apply to tags`, and connect `prompt` to the next node's `STRING` input. Comments and disabled tags stay out of the output.
 
 ## User Data And Backups
 
@@ -26,11 +26,11 @@ Settings, favourites, and edited tag data are saved in the following files. In t
 | File | Contents and saving method |
 | --- | --- |
 | `data/default_settings.json` | Default colours, display preferences, and selected data files. Saved through `Save changes` in Settings. |
-| Active tag catalogue and tag set JSON files | Edited tag data, including `data/tag_catalog.json`, `data/tag_sets.json`, and files at a location you choose. Saved explicitly from the editor. |
+| `data/tag_catalog.json` and `data/tag_sets.json` | Default tags and tag sets. When you use these files, right-click additions go directly into the corresponding JSON file. |
 | `prompt_workbench/tag_catalogs/*.json` | Copies of loaded catalogues and named catalogues saved inside Prompt Workbench. |
 | `prompt_workbench/tag_sets/*.json` | Copies of loaded tag sets. |
 | `prompt_workbench/favorites.json` | Shared tag and tag set favourites. Saved automatically when you add or remove a favourite. |
-| Sort preferences and usage counts | Browser storage, scoped to each catalogue or tag-set file. |
+| Sort preferences and usage counts | The browser stores separate sort preferences for tags and tag sets. Usage counts are specific to each file. |
 | Saved workflow JSON files and `prompt_workbench_state.json` | Each node's prompt, settings, and editing state. Saved with the workflow or through `Export state JSON`. |
 
 After editing, and before updating, reinstalling, or moving to another environment, back up the files you use to a location outside the installation directory. If you use local images, include those images in the backup.
@@ -63,8 +63,8 @@ If GitHub does not display the video, open [`docs/assets/comfyui_prompt_workbenc
 - Sort tags and tag sets by their default order or by the number of times their buttons added them to the prompt. Tags can also be sorted alphabetically by their English names.
 - The main prompt pane and tag-add tab pane can be collapsed.
 - Translation through the local dictionary, MyMemory, LibreTranslate, DeepL, or an OpenAI-compatible API.
-- Original, Japanese, and bilingual display modes.
-- A translation button that replaces Japanese prompt tags with English tags.
+- Display the original text, the selected translation, or both. Choose the output language separately.
+- Right-click prompt tags to save individual tags or tag sets to JSON.
 - Recognition of LoRA, LyCORIS, Embedding, Wildcard, Dynamic Prompt, and `BREAK` syntax.
 - TXT and state JSON Import / Export.
 - ComfyUI light and dark theme integration, with configurable colours for each tag state.
@@ -154,14 +154,14 @@ Stability Matrix has a separate `custom_nodes` directory for each package. Insta
 
 1. Add `Prompt Workbench` from the node search.
 2. Enter tags in the main text area or the add field at the bottom.
-3. The main text area keeps user-entered line breaks visible. Apply it with `Ctrl+Enter` or `Apply to tags`; confirm the add field with Enter.
+3. Choose `Apply to tags` or press `Ctrl+Enter` (`Cmd+Enter` on Mac). In the add field, press `Enter` to add tags or `Shift+Enter` to start a new line.
 4. Drag tag buttons to reorder them.
 5. Click a tag button to enable or disable it.
 6. Double-click a tag to edit it inline.
 7. Use Ctrl / Cmd or Shift + click for multi-selection.
 8. Use the right-click menu for weight, translation, copy, move, and delete actions.
-9. Use `Display` to switch between Original, Japanese, and Both.
-10. Press `Translate` to replace Japanese tags with English and add Japanese translations to English tags.
+9. Use `Display` to show the original text, the translation, or both. The middle button shows the selected language.
+10. Choose `Translate` to replace non-English tags with English equivalents and add translations to English tags. See [Translation](#translation) for language settings.
 11. Open `Add tags` to search by category, English name, or Japanese name.
 12. Open the `Tag sets` tab to search classified tag sets and add grouped tags.
 13. Connect the `prompt` output to any node that accepts a `STRING` input.
@@ -172,11 +172,22 @@ Editing the prompt text and choosing `Apply to tags` preserves disabled tags, in
 
 ## Comments and `BREAK`
 
-Use `//` or `#` for a comment that runs to the end of the line, or `/* … */` for a comment that can span several lines. Comments stay in the editor and the workflow. Prompt Workbench omits them from the node output, copied prompts, and TXT exports. It preserves URLs and hexadecimal colour codes such as `#fff` and `#ffffff`.
+| Syntax | Behaviour |
+| --- | --- |
+| `// note` or `# note` | The comment runs to the end of the line. Start the next tag on a new line. |
+| `/* note */` | Use this within a tag or across several lines. The closing `*/` is required. |
+| `#fff`, `#112233aa`, or `https://example.com` | URLs and hexadecimal colour codes with 3, 4, 6, or 8 digits pass through unchanged. |
+| `BREAK` | Use a separate uppercase word outside brackets and quotes. The editor treats `break` and `BREAK_fast` as ordinary text. |
 
-Type `BREAK` as a separate word in uppercase. It appears on its own line in both the prompt field above and the tag buttons below. On output, Prompt Workbench replaces commas around `BREAK` with line breaks and converts ordinary line breaks between tags to commas.
+Enter `sky, BREAK, sea, // background` and choose `Apply to tags`. Both the text area and the tag buttons show `BREAK` on its own line. The text area retains the comment.
 
-For example, `sky, BREAK, sea // background` produces the following output.
+```text
+sky
+BREAK
+sea, // background
+```
+
+The node output, `Copy prompt`, and `Export TXT` produce the following text.
 
 ```text
 sky
@@ -184,7 +195,22 @@ BREAK
 sea,
 ```
 
-The same output rules apply to API and headless runs. The effect of `BREAK` on image generation depends on the receiving node.
+Ordinary line breaks between tags become commas. The output ends with a comma if the last item is an ordinary tag. No commas surround `BREAK`. The same rules apply to API requests. The effect of `BREAK` depends on the receiving node.
+
+To keep comments and disabled tags, apply your edits and save the workflow or choose `Export state JSON`.
+
+## Saving tags and tag sets from the context menu
+
+- **Single tag** — Right-click an unregistered tag and choose `Add to tags`. For example, `(blue_hair:1.2)` is saved as `blue_hair`.
+- **Tag set** — Select multiple tags, right-click one of them, choose `Add to tag sets`, and enter a name. The set retains the prompt order and weights.
+
+New entries appear under `未設定` (Unassigned) in the active file. The menu hides the action for an existing tag or a set with the same tags, order, and weights.
+
+With the default files, additions go directly into `data/tag_catalog.json` or `data/tag_sets.json`. Back up edited files outside the installation directory before updating or reinstalling.
+
+To update your own JSON file, open it with the file picker before adding entries and grant write access when prompted. Prompt Workbench updates both the selected file and the ComfyUI copy. If you open an external `tag_catalog.json`, the copy is named `tag_catalog_imported.json` to keep it separate from the default catalogue. A number is added if that name is already in use.
+
+A message tells you if only the copy was saved, for example after a page reload or a change to the original file in another application. Entries stored in the browser by older versions remain visible without automatic migration to JSON.
 
 ## Tag Sorting And Usage Counts
 
@@ -255,7 +281,7 @@ Tag set JSON files can be loaded when they are 4 MB or smaller and use `schema_v
 
 Prompt Workbench's `Tag manager` screen can edit tags and categories inside ComfyUI. Drag the `⋮⋮` handle at the left of a tag row to reorder tags within the current subcategory. To keep catalogue edits, use `Save as` or `Overwrite` at the bottom of the Tag manager.
 
-The built-in default catalogue cannot be overwritten. Named catalogues are saved under:
+Use `Save as` for edits to the default catalogue in `Tag manager`. The `Overwrite` button cannot replace it. The `Add to tags` context menu can still append entries to it. Named catalogues are saved in the following directory.
 
 ```text
 prompt_workbench/tag_catalogs/
@@ -309,11 +335,13 @@ Open Settings -> `Button colours` to change top-level category colours and tag s
 
 ## Translation
 
-For Japanese translation, Prompt Workbench first checks the built-in dictionary and saved Japanese tag translations, regardless of the selected provider. Only missing tags are sent to an external service.
+`Translation language` and `Output language` support English, Japanese, Simplified Chinese, and Traditional Chinese. The defaults are Japanese for translations and English for output.
+
+`Translate` replaces non-English tags with English equivalents. For English tags, it uses the translation language when output is English and the output language otherwise. If a matching translation is unavailable, the output uses the original text. Translation skips the `BREAK` keyword and tags containing `#`, `//`, or `/*`.
 
 The default `Free translation (dictionary -> MyMemory)` mode sends only missing items to MyMemory. Select `Local dictionary only` if you do not want external requests.
 
-When the prompt contains Japanese tags, the `Translate` button first searches the local dictionary for English equivalents. Found tags are replaced with English in the prompt text. Explicit weight syntax is preserved.
+All providers check the built-in dictionary and saved Japanese translations first when translating into Japanese. For English, the default free translation mode and local dictionary mode check the dictionary first.
 
 Google Cloud Translation offers a free tier, but it is not the default because it requires a Google Cloud project and authentication configuration.
 

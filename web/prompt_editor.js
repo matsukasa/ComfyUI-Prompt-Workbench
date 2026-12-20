@@ -32,7 +32,7 @@ import {
 import { fetchSharedFavorites, saveSharedFavorites, sharedFavoritesStore } from "./favorites.js";
 export { fetchSharedFavorites, saveSharedFavorites };
 import { translateTags } from "./translation.js";
-import { additionKey, mergeAdditions, saveAddition } from "./library_additions.js";
+import { additionKey, appendToSelectedFile, createAddition, mergeAdditions } from "./library_additions.js";
 import { applyCategoryColor, categoryColorId, categoryBaseColor, majorCategory,
   sanitizeCategoryColors, validCategoryColor, tagCategoryIndex, categoryPromptKey } from "./category_colors.js";
 import {
@@ -303,10 +303,18 @@ export function suggestedCatalogFileName(fileName, now = new Date()) {
 }
 
 export async function upsertCatalogCopy(api, fileName, catalog, options = {}) {
-  const requestedName = catalogNameFromFileName(fileName);
+  let requestedName = catalogNameFromFileName(fileName);
   const listResponse = await api.fetchApi("/prompt_workbench/catalogs");
   const listBody = await listResponse.json().catch(() => ({}));
   if (!listResponse.ok) throw new Error(listBody.error || t("保存済みファイルの確認に失敗しました ({status})", { status: listResponse.status }));
+  // The server reserves tag_catalog for the bundled JSON, even when a user file has the same name.
+  const reserved = requestedName.toLowerCase() === DEFAULT_CATALOG_NAME;
+  if (reserved) {
+    const names = new Set((listBody.files || []).map(name => name.toLowerCase()));
+    const base = DEFAULT_CATALOG_NAME + "_imported";
+    requestedName = base;
+    for (let suffix = 2; names.has(requestedName); suffix++) requestedName = base + "_" + suffix;
+  }
   const existingName = (listBody.files || []).find((name) => String(name).toLocaleLowerCase() === requestedName.toLocaleLowerCase());
   const send = async (method, name) => {
     const response = await api.fetchApi("/prompt_workbench/catalogs", {
@@ -318,7 +326,7 @@ export async function upsertCatalogCopy(api, fileName, catalog, options = {}) {
     return { response, body };
   };
   let result = await send(existingName ? "PUT" : "POST", existingName || requestedName);
-  if (!existingName && result.response.status === 409) result = await send("PUT", requestedName);
+  if (!reserved && !existingName && result.response.status === 409) result = await send("PUT", requestedName);
   if (result.response.status === 405) {
     if (existingName && options.allowLoadFallback) {
       return { name: existingName, filename: `${existingName}.json`, compatibilityFallback: true };
@@ -1817,7 +1825,6 @@ export class PromptEditor {
     let selectedId = "";
     let serial = 0;
     let currentCatalogFileHandle = null;
-    let currentTagSetFileHandle = null;
     let currentSourceFileName = this.settings.libraryFile ? `${this.settings.libraryFile}.json` : "tag_catalog.json";
     const collapsedCategoryIds = new Set();
     const source = () => this.exampleData || { categories: [] };
@@ -1886,6 +1893,7 @@ export class PromptEditor {
         this.exampleLoadPromise = Promise.resolve(catalog);
         this.syncFavoritesWithCatalog(catalog);
         currentCatalogFileHandle = fileHandle;
+        this.selectedTagSource = { file: saved.name, handle: fileHandle, snapshot: selectedFile };
         currentSourceFileName = selectedFile.name;
         this.syncToWidgets();
         render();
@@ -1964,7 +1972,7 @@ export class PromptEditor {
         this.settings.tagSetFile = saved.name;
         this.tagSetData = tagSets;
         this.tagSetLoadPromise = Promise.resolve(tagSets);
-        currentTagSetFileHandle = fileHandle;
+        this.selectedSetSource = { file: saved.name, handle: fileHandle, snapshot: selectedFile };
         this.syncToWidgets();
         this.refreshTagSetsPanel?.();
         await refreshTagSetFileStatus();
@@ -2016,6 +2024,8 @@ export class PromptEditor {
       await loadSelectedTagSetFile(selectedFile);
     });
     const applySavedCatalog = async (catalog, responseBody, message, options = {}) => {
+      this.selectedTagSource = { file: responseBody.name, handle: currentCatalogFileHandle,
+        snapshot: await currentCatalogFileHandle?.getFile() };
       this.pushUndo();
       this.settings.libraryFile = responseBody.name;
       this.settings.libraryEdits = { categories: [], tags: [] };
@@ -2074,7 +2084,7 @@ export class PromptEditor {
       try {
         const catalog = await buildCompleteCatalogForSave(() => this.loadExampleData(), edits);
         if (currentCatalogFileHandle) await writeCatalogFile(currentCatalogFileHandle, catalog);
-        const responseBody = await upsertCatalogCopy(this.api, targetName, catalog);
+        const responseBody = await upsertCatalogCopy(this.api, name, catalog);
         await applySavedCatalog(catalog, responseBody, t("{file} を上書き保存しました", { file: targetName }), { clearTagSelection: true });
       } catch (error) {
         fileStatus.textContent = error.message;
@@ -3374,7 +3384,8 @@ export class PromptEditor {
     editor.select();
   }
 
-  addToLibrary({ kind, tags }) {
+  async addToLibrary({ kind, tags }) {
+    if (this.savingAddition) return this.setStatus(t("JSONに保存中です"));
     const isSet = kind === "set";
     if (isSet && this.visibleLibrary.sets.length >= MAX_TAG_SETS) {
       this.setStatus(t("タグセットの登録数が上限に達しました"), true);
@@ -3382,14 +3393,49 @@ export class PromptEditor {
     }
     const name = isSet ? window.prompt(t("タグセット名"), promptBody(tags[0]))?.trim() : "";
     if (isSet && !name) return;
-    const file = isSet ? this.settings.tagSetFile : this.settings.libraryFile;
+    const setting = isSet ? "tagSetFile" : "libraryFile";
+    const file = this.settings[setting];
+    const selection = isSet ? this.selectedSetSource : this.selectedTagSource;
+    const handle = selection?.file === file ? selection.handle : null;
+    this.savingAddition = true;
+    let saved = false;
     try {
-      const added = saveAddition(kind, file, tags, name);
-      if (isSet) this.refreshTagSetsPanel();
-      else this.refreshExamplesPanel();
-      this.setStatus(added ? t("「未設定」に追加しました") : t("登録済みです"));
+      const entry = createAddition(kind, tags, name);
+      const writable = handle && (!handle.requestPermission ||
+        await handle.requestPermission({ mode: "readwrite" }).catch(() => "denied") === "granted");
+      const response = await this.api.fetchApi("/prompt_workbench/library/add", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind, file, ...entry }),
+      });
+      const result = await response.json();
+      if (!response.ok || typeof result.added !== "boolean") throw new Error(result.error);
+      saved = true;
+      let copyOnly = isSet ? Boolean(file) : Boolean(file && file !== DEFAULT_CATALOG_NAME);
+      if (writable) {
+        try {
+          await appendToSelectedFile(selection, kind, entry);
+          copyOnly = false;
+        } catch {
+          copyOnly = true;
+        }
+      }
+      if (this.disposed || file !== this.settings[setting]) return;
+      if (isSet) {
+        this.tagSetData = this.tagSetLoadPromise = null;
+        await this.loadTagSetData();
+        this.refreshTagSetsPanel?.();
+      } else {
+        this.exampleData = this.exampleLoadPromise = null;
+        await this.loadExampleData();
+        this.refreshExamplesPanel?.();
+      }
+      if (copyOnly) this.setStatus(t("ComfyUIのコピーに保存しました。選択元のJSONは更新していません"));
+      else this.setStatus(result.added ? t("「未設定」に追加してJSONに保存しました") : t("登録済みです"));
     } catch {
-      this.setStatus(t("追加できませんでした。入力内容とブラウザの保存容量を確認してください"), true);
+      this.setStatus(saved ? t("JSONに保存しました。一覧を再読み込みしてください")
+        : t("JSONに保存できませんでした。ファイルと書き込み権限を確認してください"), true);
+    } finally {
+      this.savingAddition = false;
     }
   }
 
