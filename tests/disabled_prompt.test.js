@@ -24,6 +24,22 @@ function applyText(target, text) {
   target.applyPromptText();
 }
 
+test("old comma-separated BREAK output restores saved comments and disabled tags", () => {
+  const e = editor([createTag("sky"), createTag("BREAK"), createTag("sea"),
+    createTag("// note"), createTag("hidden", { enabled: false })]);
+  e.widgets.prompt.value = "sky, BREAK, sea, // note,";
+  e.tags = [];
+  e.restore();
+  e.render();
+  assert.equal(e.promptTextarea.value, "sky\nBREAK\nsea, // note");
+  assert.equal(e.tags.at(-1).enabled, false);
+  e.toggleOne(1);
+  assert.equal(e.promptTextarea.value, "sky, sea, // note");
+  assert.equal(e.widgets.prompt.value, "sky, sea,");
+  e.toggleOne(1);
+  assert.equal(e.widgets.prompt.value, "sky\nBREAK\nsea,");
+});
+
 test("single and bulk toggles update the body and retain disabled rows", () => {
   const e = editor([createTag("cat"), createTag("dog"), createTag("bird")]);
   const ids = e.tags.map(tag => tag.id);

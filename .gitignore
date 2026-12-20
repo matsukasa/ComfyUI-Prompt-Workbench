@@ -12,6 +12,8 @@ user_data/
 /promotion/
 /workbench_tagset_video/
 /tests/*
+!/tests/test_prompt_syntax.py
+!/tests/prompt_syntax.test.js
 !/tests/disabled_prompt.test.js
 !/tests/disabled_prompt_harness.html
 !/tests/widget_layout.test.js

@@ -9,6 +9,7 @@ import {
   matchesBlacklist,
   normalizePromptTags,
   outputPrompt,
+  legacyOutputPrompt,
   parsePrompt,
   promptBody,
   replacePromptBody,
@@ -505,7 +506,12 @@ export function applySmartTranslationResult(tag, translatedValue, target, localL
   return true;
 }
 
+function preservePromptSyntax(tag) {
+  return tag.value === "BREAK" || /#|\/[/*]/u.test(tag.value);
+}
+
 export function getTagDisplayText(tag, settings) {
+  if (tag && preservePromptSyntax(tag)) return { primary: tag.value, secondary: "" };
   const translation = cleanTranslation(tag?.translation);
   const displayMode = settings?.translationDisplay || "original";
   const localTranslation = translation && tag?.translatedTo === settings?.localLanguage ? translation : "";
@@ -1021,7 +1027,10 @@ export class PromptEditor {
         value: tag.translation && tag.translatedTo === this.settings.outputLanguage ? tag.translation : tag.value,
       })), { trailingSeparator: true, stripLineBreaks: true });
       const comparable = (value) => String(value).trim().replace(/,+$/u, "").trim();
-      if (comparable(widgetValue) !== comparable(savedValue) && comparable(widgetValue) !== comparable(legacyValue)) {
+      if (comparable(widgetValue) !== comparable(savedValue) && comparable(widgetValue) !== comparable(legacyValue)
+        && comparable(widgetValue) !== comparable(legacyOutputPrompt(this.tags, this.settings.outputLanguage, {
+          trailingSeparator: true, stripLineBreaks: true, replaceUnderscores: this.settings.replaceUnderscoresForOutput,
+        }))) {
         this.tags = tagsWithoutTrailingPlaceholder(parsedWidget);
       }
     } else {
@@ -3168,7 +3177,11 @@ export class PromptEditor {
     const disabledCount = this.currentTags.filter((tag) => !tag.enabled).length;
     this.tagSummary.textContent = t("{total}件中 {disabled}件無効", { total: this.currentTags.length, disabled: disabledCount });
     const duplicates = findDuplicateKeys(this.currentTags);
-    for (const { tag, index } of rows.slice(0, this.renderLimit)) {
+    const visible = rows.slice(0, this.renderLimit);
+    for (const [position, { tag, index }] of visible.entries()) {
+      if (position && (tag.value === "BREAK" || visible[position - 1].tag.value === "BREAK")) {
+        this.tagList.append(element("div", { className: "paio-row-break" }));
+      }
       const duplicate = duplicates.has(canonicalTagKey(tag.value));
       this.tagList.append(this.renderTag(tag, index, duplicate));
     }
@@ -3904,7 +3917,8 @@ export class PromptEditor {
   }
 
   async translateIndexes(indexes, target) {
-    const ids = [...new Set(indexes)].map((index) => this.tags[index]?.id).filter(Boolean);
+    const ids = [...new Set(indexes)].map((index) => this.tags[index])
+      .filter((tag) => tag && !preservePromptSyntax(tag)).map((tag) => tag.id);
     this.commitPromptBeforeAction();
     const unique = ids.map((id) => this.tags.findIndex((tag) => tag.id === id)).filter((index) => index >= 0);
     if (!unique.length) return;
@@ -3977,13 +3991,14 @@ export class PromptEditor {
     }
     if (generation !== this.translationGeneration || this.disposed) return;
     const specialTypes = new Set(["lora", "lycoris", "embedding", "wildcard", "dynamic"]);
+    const skipTranslation = (tag) => specialTypes.has(tag.type) || preservePromptSyntax(tag);
     const translationTarget = this.settings.outputLanguage === "en"
       ? this.settings.localLanguage
       : this.settings.outputLanguage;
     const canonicalTasks = [];
     const requestId = this.translationRequestId = (this.translationRequestId || 0) + 1;
     for (const tag of this.currentTags) {
-      if (specialTypes.has(tag.type)) continue;
+      if (skipTranslation(tag)) continue;
       const sourceText = translatableTagText(tag.value);
       const task = { id: tag.id, originalValue: tag.value, text: sourceText };
       tag.translationRequestId = requestId;
@@ -3993,7 +4008,7 @@ export class PromptEditor {
     const needsLocalTranslation = (tag) => translationTarget !== "en"
       && detectTextLanguage(translatableTagText(tag.value)) === "en"
       && (!cleanTranslation(tag.translation) || tag.translatedTo !== translationTarget);
-    if (!canonicalTasks.length && !this.currentTags.some((tag) => !specialTypes.has(tag.type) && needsLocalTranslation(tag))) {
+    if (!canonicalTasks.length && !this.currentTags.some((tag) => !skipTranslation(tag) && needsLocalTranslation(tag))) {
       return this.setStatus(t("翻訳が必要なタグはありません"));
     }
 
@@ -4008,7 +4023,7 @@ export class PromptEditor {
       if (tag) tag.translationError = "";
     });
     let taskCount = canonicalTasks.length
-      + this.currentTags.filter((tag) => !specialTypes.has(tag.type) && needsLocalTranslation(tag)).length;
+      + this.currentTags.filter((tag) => !skipTranslation(tag) && needsLocalTranslation(tag)).length;
     this.setStatus(t("{count}件を翻訳中…", { count: taskCount }));
 
     const progress = new Map();
@@ -4060,7 +4075,7 @@ export class PromptEditor {
       if (generation !== this.translationGeneration || this.disposed) return;
 
       const localTasks = this.currentTags
-        .filter((tag) => !specialTypes.has(tag.type) && needsLocalTranslation(tag))
+        .filter((tag) => !skipTranslation(tag) && needsLocalTranslation(tag))
         .map((tag) => {
           tag.translationRequestId = requestId;
           tag.translationError = "";

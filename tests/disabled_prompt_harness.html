@@ -91,7 +91,27 @@
         assert(editor.promptTextarea.value === "" && editor.tags.length === 4, "undo");
         editor.redo();
         assert(editor.promptTextarea.value.includes("dog"), "redo");
-        result.textContent = "PASS: single, edit/apply, metadata, bulk, undo/redo";
+        editor.promptTextarea.value = "sky, BREAK, sea, // note, hidden";
+        editor.promptTextarea.dispatchEvent(new Event("input", { bubbles: true }));
+        editor.applyPromptButton.click();
+        const body = "sky\nBREAK\nsea, // note, hidden";
+        assert(editor.promptTextarea.value === body, "BREAK in textarea");
+        const [sky, divider, sea] = [0, 1, 2].map(index => row(index).getBoundingClientRect());
+        assert(sky.bottom < divider.top && divider.bottom < sea.top, "BREAK button row");
+        assert(editor.widgets.prompt.value === "sky\nBREAK\nsea,", "node output");
+        editor.tags = [];
+        editor.restore();
+        editor.render();
+        assert(editor.promptTextarea.value === body, "restore comments and BREAK");
+        let copied;
+        Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText(text) { copied = text; } } });
+        try {
+          await editor.copyPrompt();
+          assert(copied === editor.widgets.prompt.value, "copy output");
+        } finally {
+          delete navigator.clipboard;
+        }
+        result.textContent = "PASS: single, edit/apply, metadata, bulk, undo/redo, BREAK layout, restore, copy";
       } catch (error) {
         result.textContent = `FAIL: ${error.message}`;
       } finally {

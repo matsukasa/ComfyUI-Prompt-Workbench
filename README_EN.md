@@ -170,7 +170,21 @@ Disabling a tag immediately removes it from the main prompt text and `STRING` ou
 
 Editing the prompt text and choosing `Apply to tags` preserves disabled tags, including their weights and translations. Each disabled tag is placed before the first tag that followed it in the previous list and survives the text edit. If none survives, it remains at the end of the list. Typing the same text as a disabled tag creates a separate enabled tag. Disabled tags are saved in workflows and state JSON, and can be restored with Undo / Redo.
 
-During API or headless execution where the browser UI is unavailable, the saved `STRING` is output as-is.
+## Comments and `BREAK`
+
+Use `//` or `#` for a comment that runs to the end of the line, or `/* … */` for a comment that can span several lines. Comments stay in the editor and the workflow. Prompt Workbench omits them from the node output, copied prompts, and TXT exports. It preserves URLs and hexadecimal colour codes such as `#fff` and `#ffffff`.
+
+Type `BREAK` as a separate word in uppercase. It appears on its own line in both the prompt field above and the tag buttons below. On output, Prompt Workbench replaces commas around `BREAK` with line breaks and converts ordinary line breaks between tags to commas.
+
+For example, `sky, BREAK, sea // background` produces the following output.
+
+```text
+sky
+BREAK
+sea,
+```
+
+The same output rules apply to API and headless runs. The effect of `BREAK` on image generation depends on the receiving node.
 
 ## Tag Sorting And Usage Counts
 

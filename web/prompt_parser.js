@@ -57,7 +57,15 @@ export function createTag(raw, overrides = {}) {
   };
 }
 
-export function splitPrompt(text) {
+const colour = /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})\b/iu;
+const url = /[a-z][a-z0-9+.-]*:\/\/[^\s,，、；。．<>()\[\]{}"']*/iy;
+const breakWord = /(?<![^\s,，、；。．])BREAK(?![^\s,，、；。．])/uy;
+
+function isLineComment(text) {
+  return text.startsWith("//") || (text.startsWith("#") && !colour.test(text));
+}
+
+export function splitPrompt(text, { stripComments = false } = {}) {
   const input = String(text ?? "");
   if (!input.length) return { values: [], separators: [], errors: [], trailingSeparator: false };
 
@@ -102,6 +110,46 @@ export function splitPrompt(text) {
       quote = character;
       buffer += character;
       lastWasSeparator = false;
+      continue;
+    }
+    url.lastIndex = index;
+    if ((index === 0 || !/[\p{L}\p{N}]/u.test(input[index - 1])) && url.test(input)) {
+      buffer += input.slice(index, url.lastIndex);
+      index = url.lastIndex - 1;
+      lastWasSeparator = false;
+      continue;
+    }
+    if ((character === "/" || character === "#") && isLineComment(input.slice(index))) {
+      const comment = input.slice(index).match(/^[^\r\n]*/u)[0];
+      if (!stripComments) {
+        if (!stack.length && buffer.trim()) push(" ");
+        buffer += comment;
+        lastWasSeparator = false;
+      }
+      index += comment.length - 1;
+      continue;
+    }
+    if (input.startsWith("/*", index)) {
+      const end = input.indexOf("*/", index + 2);
+      if (end >= 0) {
+        if (!stripComments) {
+          buffer += input.slice(index, end + 2);
+          lastWasSeparator = false;
+        }
+        index = end + 1;
+        if (stripComments && /\s$/u.test(buffer)) {
+          while (/[ \t]/u.test(input[index + 1])) index += 1;
+        }
+        continue;
+      }
+    }
+    breakWord.lastIndex = index;
+    if (!stack.length && character === "B" && breakWord.test(input)) {
+      if (buffer.trim()) push(" ");
+      buffer = "BREAK";
+      index += 4;
+      lastWasSeparator = false;
+      if (/^[ \t]+[^ \t\r\n,，、；。．]/u.test(input.slice(index + 1))) push(" ");
       continue;
     }
     if (Object.hasOwn(OPEN_TO_CLOSE, character)) {
@@ -192,6 +240,10 @@ export function serializeEditorPrompt(tags, options = {}) {
   for (const [index, entry] of entries.entries()) {
     const isLast = index === entries.length - 1;
     result += entry.value;
+    if (entry.value === "BREAK" || entries[index + 1]?.value === "BREAK" || isLineComment(entry.value)) {
+      if (!isLast) result += "\n";
+      continue;
+    }
     if (entry.lineBreakAfter > 0) {
       if (!isLast || options.trailingSeparator) result += ",";
       result += "\n".repeat(entry.lineBreakAfter);
@@ -204,18 +256,48 @@ export function serializeEditorPrompt(tags, options = {}) {
   return result;
 }
 
-export function outputPrompt(tags, outputLanguage = "en", options = {}) {
+function translatedValue(tag, outputLanguage) {
+  const translation = normalizeTranslationText(tag.translation);
+  return translation && tag.translatedTo === outputLanguage
+    ? replacePromptBody(tag.value, promptBody(translation))
+    : tag.value;
+}
+
+export function legacyOutputPrompt(tags, outputLanguage = "en", options = {}) {
   const value = serializePrompt(
     (tags || []).map((tag) => ({
       ...tag,
-      value:
-        normalizeTranslationText(tag.translation) && tag.translatedTo === outputLanguage
-          ? replacePromptBody(tag.value, promptBody(normalizeTranslationText(tag.translation)))
-          : tag.value,
+      value: translatedValue(tag, outputLanguage),
     })),
     options,
   );
   return options.replaceUnderscores ? value.replace(/_/gu, " ") : value;
+}
+
+export function outputPrompt(tags, outputLanguage = "en", options = {}) {
+  const parts = [];
+  for (const tag of tags || []) {
+    if (!options.includeDisabled && tag.enabled === false) continue;
+    const raw = String(tag.value ?? "").trim();
+    const values = /#|\/[/*]|BREAK/u.test(raw)
+      ? splitPrompt(raw, { stripComments: true }).values
+      : [raw];
+    for (const value of values) {
+      if (!value) continue;
+      if (value === "BREAK") {
+        parts.push(value);
+        continue;
+      }
+      let text = value === raw ? translatedValue(tag, outputLanguage).trim() : value;
+      if (options.stripLineBreaks) text = text.replace(/[\r\n]+/gu, " ");
+      if (options.replaceUnderscores) text = text.replace(/_/gu, " ");
+      if (text) parts.push(text);
+    }
+  }
+  return parts.map((part, index) => {
+    if (index === parts.length - 1) return options.trailingSeparator && part !== "BREAK" ? part + "," : part;
+    return part + (part === "BREAK" || parts[index + 1] === "BREAK" ? "\n" : ", ");
+  }).join("");
 }
 
 // Translation is text; weight/attention syntax belongs to the current tag.
@@ -260,8 +342,8 @@ export function classifyTag(value) {
   if (/^(embedding:)?[\w.-]+$/i.test(text) && /^embedding:/i.test(text)) return "embedding";
   if (/^__[^_].*__$/u.test(text)) return "wildcard";
   if (/^\{[\s\S]*\|[\s\S]*\}$/u.test(text)) return "dynamic";
-  if (/^BREAK$/i.test(text)) return "break";
-  if (/^(#|\/\/|\/\*)/.test(text)) return "comment";
+  if (text === "BREAK") return "break";
+  if (isLineComment(text) || /^\/\*[\s\S]*?\*\/$/u.test(text)) return "comment";
   return "normal";
 }
 

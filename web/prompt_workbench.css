@@ -157,6 +157,12 @@
   scrollbar-gutter: stable;
   padding: 3px;
 }
+.paio-row-break {
+  flex: 0 0 100%;
+  height: 0;
+  margin-bottom: -6px;
+  pointer-events: none;
+}
 .paio-tags.is-marquee-selecting { user-select: none; }
 .paio-tags.is-marquee-selecting .paio-select-mark { visibility: hidden; }
 .paio-marquee-box {
