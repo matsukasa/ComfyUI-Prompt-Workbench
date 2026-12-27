@@ -4,6 +4,7 @@ import {
   classifyTag,
   compileBlacklist,
   createTag,
+  duplicateTagKey,
   findDuplicateKeys,
   getTagWeight,
   matchesBlacklist,
@@ -3170,7 +3171,7 @@ export class PromptEditor {
       const haystack = `${tag.value} ${cleanTranslation(tag.translation)}`.toLocaleLowerCase();
       if (query && !haystack.includes(query)) return false;
       if (this.settings.showFavoritesOnly && !this.isFavoriteValue(tag.value)) return false;
-      const duplicate = duplicates.has(canonicalTagKey(tag.value));
+      const duplicate = duplicates.has(duplicateTagKey(tag.value));
       if (this.filterMode === "enabled") return tag.enabled;
       if (this.filterMode === "disabled") return !tag.enabled;
       if (this.filterMode === "duplicate") return duplicate;
@@ -3192,7 +3193,7 @@ export class PromptEditor {
       if (position && (tag.value === "BREAK" || visible[position - 1].tag.value === "BREAK")) {
         this.tagList.append(element("div", { className: "paio-row-break" }));
       }
-      const duplicate = duplicates.has(canonicalTagKey(tag.value));
+      const duplicate = duplicates.has(duplicateTagKey(tag.value));
       this.tagList.append(this.renderTag(tag, index, duplicate));
     }
     if (!rows.length) {

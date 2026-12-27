@@ -1,9 +1,24 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createTag, outputPrompt, parsePrompt, serializeEditorPrompt } from "../web/prompt_parser.js";
+import { createTag, normalizePromptTags, outputPrompt, parsePrompt, serializeEditorPrompt } from "../web/prompt_parser.js";
 
 const tags = text => parsePrompt(text).tags.filter(tag => tag.value);
 const emit = text => outputPrompt(tags(text), "en", { trailingSeparator: true, stripLineBreaks: true });
+
+test("formatting and duplicate removal preserve repeated syntax in order", () => {
+  const syntax = ["BREAK", "AND", "// note", "# note", "/* note */", "<lora:x:1>",
+    "<lyco:y:1>", "embedding:z", "__animal__", "{red|blue}"];
+  const input = ["break", "and", "cat", ...syntax, ...syntax, "break", "and", "(cat:1.2)", "dog"]
+    .map(value => createTag(value));
+  assert.deepEqual(normalizePromptTags(input), input);
+  assert.deepEqual(normalizePromptTags(input, { removeDuplicates: true }),
+    [...input.slice(0, -4), input.at(-1)]);
+});
+
+test("duplicate removal keeps consecutive BREAK lines and compares normal tags across them", () => {
+  const result = normalizePromptTags(tags("cat BREAK BREAK cat, dog"), { removeDuplicates: true });
+  assert.equal(serializeEditorPrompt(result), "cat\nBREAK\nBREAK\ndog");
+});
 
 test("comments survive editing but never reach the output", () => {
   const input = "a, // note, BREAK, x\nb, # note, y\nc, /* hidden,\n z */ d";

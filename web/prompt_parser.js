@@ -360,10 +360,16 @@ export function canonicalTagKey(value) {
   return text.replace(/\s+/g, " ").toLocaleLowerCase();
 }
 
+export function duplicateTagKey(value) {
+  const text = String(value ?? "").trim();
+  if (text === "AND" || classifyTag(text) !== "normal") return "";
+  return canonicalTagKey(text);
+}
+
 export function findDuplicateKeys(tags) {
   const counts = new Map();
   for (const tag of tags || []) {
-    const key = canonicalTagKey(tag.value);
+    const key = duplicateTagKey(tag.value);
     if (key) counts.set(key, (counts.get(key) || 0) + 1);
   }
   return new Set([...counts].filter(([, count]) => count > 1).map(([key]) => key));
@@ -449,9 +455,11 @@ export function normalizePromptTags(tags, { removeEmpty = true, removeDuplicates
   for (const original of tags || []) {
     const tag = createTag(String(original.value || "").trim(), original);
     if (removeEmpty && !tag.value) continue;
-    const key = canonicalTagKey(tag.value);
-    if (removeDuplicates && key && seen.has(key)) continue;
-    if (key) seen.add(key);
+    if (removeDuplicates) {
+      const key = duplicateTagKey(tag.value);
+      if (key && seen.has(key)) continue;
+      if (key) seen.add(key);
+    }
     normalized.push(tag);
   }
   return normalized;

@@ -40,6 +40,19 @@ test("old comma-separated BREAK output restores saved comments and disabled tags
   assert.equal(e.widgets.prompt.value, "sky\nBREAK\nsea,");
 });
 
+test("duplicate filtering and removal distinguish BREAK from ordinary break tags", () => {
+  const values = ["break", "BREAK", "break", "BREAK", "cat"];
+  const e = editor(values.map(value => createTag(value)));
+  e.filterText = "";
+  e.filterMode = "duplicate";
+  assert.deepEqual(e.filteredTags().map(row => row.index), [0, 2]);
+  e.normalize(true);
+  assert.deepEqual(e.tags.map(tag => tag.value), ["break", "BREAK", "BREAK", "cat"]);
+  assert.deepEqual(e.filteredTags(), []);
+  e.undo();
+  assert.deepEqual(e.tags.map(tag => tag.value), values);
+});
+
 test("single and bulk toggles update the body and retain disabled rows", () => {
   const e = editor([createTag("cat"), createTag("dog"), createTag("bird")]);
   const ids = e.tags.map(tag => tag.id);
